@@ -12,6 +12,8 @@ N ?= 16
 GROUP ?= rfc
 NODES ?= 995000
 OUT ?= work/custom
+WEAK ?= 0
+WEAK_FLAG = $(if $(filter 1,$(WEAK)),--weak,)
 
 aezip: $(SRC) src/aezip.h ppmd7/ppmd.h $(wildcard $(PPMD)/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) $(SRC) $(LDFLAGS) -lm -o $@
@@ -29,17 +31,17 @@ corpus:
 	$(PYTHON) corpus.py english
 
 train: aezip count.so corpus
-	$(PYTHON) train.py work/corpus/english.txt work/fit --sizes work/corpus/english.sizes
+	$(PYTHON) train.py work/corpus/english.txt work/fit --sizes work/corpus/english.sizes $(WEAK_FLAG)
 	$(PYTHON) bench.py check --model work/fit/aezip.bin --table work/fit/ten.bin
 
 large: NODES = 6240000
 full large: aezip count.so
 	$(PYTHON) corpus.py full
-	$(PYTHON) train.py work/corpus/full.txt work/$@ --sizes work/corpus/full.sizes --nodes $(NODES)
+	$(PYTHON) train.py work/corpus/full.txt work/$@ --sizes work/corpus/full.sizes $(if $(filter 1,$(WEAK)),,--nodes $(NODES)) $(WEAK_FLAG)
 	$(PYTHON) bench.py check --model work/$@/aezip.bin --table work/$@/ten.bin
 
 custom: aezip count.so
-	$(PYTHON) train.py "$(INPUT)" "$(OUT)"
+	$(PYTHON) train.py "$(INPUT)" "$(OUT)" $(WEAK_FLAG)
 	$(PYTHON) bench.py check --model "$(OUT)/aezip.bin" --table "$(OUT)/ten.bin"
 
 quickcheck: aezip count.so

@@ -9,6 +9,21 @@ from torch.nn import functional as F
 
 D, K, H = 96, 22, 64
 
+# Default training configuration
+DEFAULT_SAMPLE_TARGET = 32_000_000
+DEFAULT_CUSTOM_NODES = 65_536
+DEFAULT_ENGLISH_STRIDE = 96
+DEFAULT_ENGLISH_CUTOFF = 5
+DEFAULT_ENGLISH_NODES = 995_000
+DEFAULT_STEPS = 16_384
+DEFAULT_BATCH = 2_048
+
+# Reduced configuration for machines with approximately 8 GB RAM
+WEAK_SAMPLE_TARGET = 8_000_000
+WEAK_NODES = 32_768
+WEAK_STEPS = 2_048
+WEAK_BATCH = 512
+
 def count(path, sizes, limit, stride, cutoff):
     text = np.memmap(path, dtype=np.uint8, mode="r")
     ends = np.array([0, len(text)], dtype=np.uint64)
@@ -131,19 +146,73 @@ def train(args):
     torch.set_num_threads(3)
     torch.set_num_interop_threads(1)
     torch.manual_seed(11)
+
     args.out.mkdir(parents=True, exist_ok=True)
+
+    # Select the counting configuration.
     if args.sizes:
-        stride, cutoff, nodes = 96, 5, 995000
+        # Official corpus: preserve book boundaries.
+        stride = DEFAULT_ENGLISH_STRIDE
+        cutoff = DEFAULT_ENGLISH_CUTOFF
+        nodes = DEFAULT_ENGLISH_NODES
+
+        if args.weak:
+            # Reduce the number of sampled histories.
+            stride = max(
+                stride,
+                math.ceil(args.input.stat().st_size / WEAK_SAMPLE_TARGET)
+            )
+            nodes = WEAK_NODES
+
     else:
-        stride = max(1, math.ceil(args.input.stat().st_size / 32000000))
-        cutoff, nodes = 1, 65536
-    edges, raw = count(args.input, args.sizes, args.nodes or nodes, stride, cutoff)
+        # Custom corpus: treat the input as one continuous text.
+        sample_target = (
+            WEAK_SAMPLE_TARGET if args.weak
+            else DEFAULT_SAMPLE_TARGET
+        )
+
+        stride = max(
+            1,
+            math.ceil(args.input.stat().st_size / sample_target)
+        )
+        cutoff = 1
+
+        nodes = WEAK_NODES if args.weak else DEFAULT_CUSTOM_NODES
+
+    # Select the optimization configuration.
+    steps = args.steps if args.steps is not None else (
+        WEAK_STEPS if args.weak else DEFAULT_STEPS
+    )
+
+    batch = args.batch if args.batch is not None else (
+        WEAK_BATCH if args.weak else DEFAULT_BATCH
+    )
+
+    print("Training configuration:", flush=True)
+    print(f"  Profile: {'weak' if args.weak else 'default'}", flush=True)
+    print(f"  Stride: {stride}", flush=True)
+    print(f"  Cutoff: {cutoff}", flush=True)
+    print(f"  Maximum contexts: {args.nodes or nodes:,}", flush=True)
+    print(f"  Steps: {steps:,}", flush=True)
+    print(f"  Batch size: {batch:,}", flush=True)
+
+    edges, raw = count(
+        args.input,
+        args.sizes,
+        args.nodes or nodes,
+        stride,
+        cutoff
+    )
+
     p = torch.from_numpy(raw.astype(np.float32))
     base = (p[0] + .5) / (p[0].sum() + D * .5)
     p.div_(p.sum(-1, keepdim=True))
+
     support = torch.from_numpy(raw.sum(1).astype(np.float32))
     scale = (support / support.median()).pow(.25).clamp(.5, 5)
-    net = learn(p, scale / scale.mean(), args.steps, args.batch)
+
+    net = learn(p, scale / scale.mean(), steps, batch)
+
     torch.save(net.state_dict(), args.out / "net.pt")
     export(args.out, net, raw, edges, support, p, base)
 
@@ -153,8 +222,13 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--sizes", type=Path)
     parser.add_argument("--nodes", type=int)
-    parser.add_argument("--steps", type=int, default=16384)
-    parser.add_argument("--batch", type=int, default=2048)
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--batch", type=int)
+    parser.add_argument(
+        "--weak",
+        action="store_true",
+        help="Use reduced sampling and training settings for weaker machines"
+    )
     args = parser.parse_args()
     if args.nodes is not None and not 8 <= args.nodes <= 1 << 24:
         parser.error("Choose between 8 and 16777216 contexts")
