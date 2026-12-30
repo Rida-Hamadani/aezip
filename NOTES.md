@@ -28,9 +28,9 @@ you have to train it yourself from scratch.
 
 ```sh
 make
-./aezip c README.md a.aez Makefile b.aez
+./aezip c NOTES.md a.aez Makefile b.aez
 ./aezip d b.aez b.out a.aez a.out
-cmp README.md a.out
+cmp NOTES.md a.out
 cmp Makefile b.out
 ```
 
